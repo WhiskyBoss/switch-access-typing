@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開關輸入打字 Switch Access Typing</title>
+<style>
+:root{--bg:#0e1626;--panel:#16233c;--panel2:#1d2f4f;--ink:#eef3ff;--mut:#9db1d4;--acc:#ffb454;--acc2:#4fd1a5;--bad:#ff7a7a;--line:#2b4066}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(160deg,#0e1626,#13294a);color:var(--ink)}
+header{padding:20px 16px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,38px)}h1 span{color:var(--acc);font-size:.55em;display:block;letter-spacing:.08em}
+.sub{color:var(--mut);max-width:760px;line-height:1.6}
+main{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.card h2{margin:0 0 10px;font-size:18px}.hint{color:var(--mut);font-size:13px;line-height:1.6}
+#output{min-height:56px;background:#0a1120;border:1px solid var(--line);border-radius:12px;padding:12px;font-size:24px;word-break:break-all}
+#output:empty::before{content:"（尚未輸入）";color:var(--mut);font-size:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+label{font-size:13px;color:var(--mut)}select,input[type=range]{accent-color:var(--acc)}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;font-size:14px}
+button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#231600;font-weight:700;border:none}
+#switchBtn{width:100%;padding:26px;font-size:22px;font-weight:800;border-radius:16px;background:linear-gradient(180deg,#ffc978,#ff9d2e);color:#2a1800;border:none;box-shadow:0 6px 0 #b96a00;touch-action:manipulation}
+#switchBtn:active{transform:translateY(4px);box-shadow:0 2px 0 #b96a00}
+.grid{display:grid;gap:8px}
+.scanrow{display:grid;gap:8px;padding:6px;border-radius:12px;border:2px solid transparent}
+.scanrow.hl{border-color:var(--acc);background:rgba(255,180,84,.10)}
+.scanrow.pred{border-style:dashed;border-color:var(--line)}
+.scanrow.pred.hl{border-color:var(--acc2);background:rgba(79,209,165,.12)}
+.key{background:#0d1830;border:1px solid var(--line);border-radius:10px;padding:14px 4px;text-align:center;font-size:22px;min-height:56px}
+.key.hl{background:var(--acc);color:#231600;font-weight:800}
+.pred .key{font-size:18px;color:var(--acc2)}.pred .key.hl{background:var(--acc2);color:#04241a}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:#0d1830;border:1px solid var(--line);border-radius:12px;padding:10px}.stat b{font-size:22px;display:block;color:var(--acc)}.stat span{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mut)}
+.bar{height:12px;background:#0d1830;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.bar.g i{background:var(--acc2)}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:12px;line-height:1.7}
+.kbd{background:#0d1830;border:1px solid var(--line);border-bottom-width:3px;border-radius:6px;padding:1px 7px}
+@media(max-width:560px){.key{font-size:18px;padding:11px 2px;min-height:48px}}
+</style>
+</head>
+<body>
+<header>
+<h1>開關輸入打字<span>SWITCH ACCESS TYPING</span></h1>
+<p class="sub">只用<b>一個開關</b>打字：畫面自動逐列掃描，按下開關選列、再逐格掃描按下選字。內建 bigram（雙連字）語言模型提供下一字預測，並量化「每字需要幾次掃描」，再用頻率排序最佳化鍵盤佈局。</p>
+</header>
+<main>
+<section class="card">
+<h2>① 輸入區</h2>
+<div id="output" aria-live="polite"></div>
+<div class="row" style="margin-top:10px">
+<span class="hint">練習目標：<b id="target" style="color:var(--ink)"></b></span>
+<button id="newTarget">換一句</button>
+<button id="clearBtn">清除</button>
+<span class="hint" id="matchMsg"></span>
+</div>
+</section>
+
+<section class="card">
+<h2>② 掃描鍵盤（第一列為預測候選）</h2>
+<div class="row" style="margin-bottom:10px">
+<label>掃描間隔 <span id="speedVal">900</span> ms <input type="range" id="speed" min="300" max="2000" step="100" value="900"></label>
+<label>佈局 <select id="layoutSel"><option value="opt">頻率最佳化</option><option value="orig">原始（筆畫示意序）</option></select></label>
+<label><input type="checkbox" id="usePred" checked> 啟用預測列</label>
+<button id="startBtn" class="primary">開始掃描</button>
+<span class="hint" id="phaseMsg">尚未開始</span>
+</div>
+<div class="grid" id="board" role="grid" aria-label="掃描鍵盤"></div>
+<div style="height:12px"></div>
+<button id="switchBtn">⬤ 開關（或按 <span class="kbd">空白鍵</span>）</button>
+<p class="hint">操作：掃描框逐列移動 → 按開關選定該列 → 掃描框逐格移動 → 再按開關選字。若選錯列，掃描會在列尾自動回到逐列模式。也可以直接點按格子（滑鼠／觸控）方便試玩。</p>
+</section>
+
+<section class="card">
+<h2>③ 量化：掃描成本</h2>
+<div class="stats">
+<div class="stat"><b id="stChars">0</b><span>已輸入字數</span></div>
+<div class="stat"><b id="stPress">0</b><span>開關按壓次數</span></div>
+<div class="stat"><b id="stSteps">0</b><span>掃描步數（等待的格數）</span></div>
+<div class="stat"><b id="stPerChar">—</b><span>實際掃描步數／字</span></div>
+<div class="stat"><b id="stPredHit">0</b><span>預測命中次數</span></div>
+<div class="stat"><b id="stTime">0s</b><span>掃描進行時間</span></div>
+</div>
+<p class="hint">成本模型（教學模型）：選一個字 = 等待掃描框走到目標列（列索引步）+ 走到目標格（欄索引步）+ 2 次按壓。下表以內建語料字頻計算期望成本，並模擬打完整句練習文。</p>
+<div id="costTable"></div>
+</section>
+
+<section class="card">
+<h2>④ 佈局最佳化原理</h2>
+<p class="hint">每個格位有固定掃描成本 c = 列 + 欄（越左上越便宜），每個字有使用頻率 f。期望成本 Σ f·c 依<b>重排不等式</b>，把最高頻的字放進最低成本格位即為全域最佳（固定格位成本集合下可證明）。預測列則把最可能的下一字搬到第 0 列，進一步壓低成本。字頻與 bigram 機率來自下方內建示範語料（範例資料，非真實使用者語料）。</p>
+<div id="freqTable"></div>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為非營利教育用途之教學示範，語料、字頻與成本模型均為示意／教學模型，不代表任何輔具產品效能，亦不構成醫療或復健建議。實際開關輸入裝置的選配與訓練請諮詢專業人員。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- 示範語料（範例）與 bigram 模型 ---------- */
+var CORPUS=[
+"我想要喝水","我想要吃飯","請幫我一下","謝謝你的幫忙","我今天很開心","我想去外面走走",
+"你好嗎","我很好謝謝","請給我一杯水","我需要休息","我想上廁所","請慢慢說",
+"今天天氣很好","我喜歡聽音樂","我想看電視","請打開窗戶","我覺得有點累","我們一起去散步",
+"媽媽我愛你","爸爸辛苦了","我想要睡覺","請關燈謝謝","這本書很好看","我學會打字了",
+"明天見","晚安好夢","我肚子餓了","請等我一下","我可以自己來","你說得對"
+];
+var CHARS="我你他她們的是在不有和人這中大為上個以要想請謝好嗎水飯吃喝去來了今天氣喜歡看書睡覺休息幫忙開心累餓等慢點一杯窗戶燈晚安明天見愛爸媽學會自己可以說對外走散步音樂電視廁所關打字辛苦夢肚子本";
+/* 去重保序 */
+var CHAR_LIST=[];(function(){var seen={};for(var i=0;i<CHARS.length;i++){var c=CHARS[i];if(!seen[c]){seen[c]=1;CHAR_LIST.push(c);}}})();
+var SPECIALS=["⌫","␣","。","，","？","！"];
+var ALL_KEYS=CHAR_LIST.concat(SPECIALS);
+var COLS=8;
+
+/* bigram 計數：句首以 ^ 為上下文 */
+var bigram={},unigram={},ctxTotal={};
+function train(corpus){
+  bigram={};unigram={};ctxTotal={};
+  corpus.forEach(function(s){
+    var prev="^";
+    for(var i=0;i<s.length;i++){
+      var c=s[i];
+      unigram[c]=(unigram[c]||0)+1;
+      if(!bigram[prev])bigram[prev]={};
+      bigram[prev][c]=(bigram[prev][c]||0)+1;
+      ctxTotal[prev]=(ctxTotal[prev]||0)+1;
+      prev=c;
+    }
+  });
+}
+train(CORPUS);
+var totalUni=0;Object.keys(unigram).forEach(function(k){totalUni+=unigram[k];});
+
+/* 預測：給上下文（取最後一字），回傳 [{ch,prob}] 依機率降冪；Laplace 平滑 */
+function predict(context,n){
+  n=n||6;
+  var ctx=(!context)?"^":context[context.length-1];
+  var row=bigram[ctx]||{}, tot=ctxTotal[ctx]||0, V=ALL_KEYS.length;
+  var out=CHAR_LIST.map(function(c){
+    var p=((row[c]||0)+0.1)/(tot+0.1*V);
+    /* 混入 unigram 先驗，讓沒見過的上下文也有合理排序 */
+    var pu=((unigram[c]||0)+0.1)/(totalUni+0.1*V);
+    return {ch:c,prob:0.85*p+0.15*pu};
+  });
+  out.sort(function(a,b){return b.prob-a.prob|| (a.ch<b.ch?-1:1);});
+  return out.slice(0,n);
+}
+function charFreq(){
+  var f={};
+  ALL_KEYS.forEach(function(c){f[c]=((unigram[c]||0)+0.5);});
+  /* 特殊鍵給固定小頻率（示意） */
+  f["⌫"]=2;f["␣"]=3;f["。"]=2.5;f["，"]=2;f["？"]=1;f["！"]=0.8;
+  var s=0;ALL_KEYS.forEach(function(c){s+=f[c];});
+  ALL_KEYS.forEach(function(c){f[c]/=s;});
+  return f;
+}
+/* 格位成本：列索引+欄索引（等待步數），另加 2 次按壓 */
+function posCost(index,cols){var r=Math.floor(index/cols),c=index%cols;return r+c;}
+function expectedCost(layout,freq,cols,hasPredRow){
+  var off=hasPredRow?1:0, sum=0;
+  layout.forEach(function(ch,i){
+    var r=Math.floor(i/cols)+off,c=i%cols;
+    sum+=(freq[ch]||0)*(r+c+2);
+  });
+  return sum;
+}
+/* 最佳化：頻率降冪 ↔ 成本升冪配對（重排不等式） */
+function optimizeLayout(keys,freq,cols){
+  var positions=keys.map(function(_,i){return i;});
+  positions.sort(function(a,b){return posCost(a,cols)-posCost(b,cols)||a-b;});
+  var sorted=keys.slice().sort(function(a,b){return (freq[b]||0)-(freq[a]||0)||(a<b?-1:1);});
+  var layout=new Array(keys.length);
+  sorted.forEach(function(ch,k){layout[positions[k]]=ch;});
+  return layout;
+}
+/* 模擬打一句話：回傳 {steps,presses,perChar,predHits}；steps=等待步+按壓 */
+function simulateTyping(text,layout,cols,usePred,predCount){
+  predCount=predCount||6;
+  var steps=0,presses=0,predHits=0,typed="";
+  for(var i=0;i<text.length;i++){
+    var ch=text[i],done=false;
+    if(usePred){
+      var cand=predict(typed,predCount);
+      for(var k=0;k<cand.length;k++){
+        if(cand[k].ch===ch){steps+=0+k+2;presses+=2;predHits++;done=true;break;}
+      }
+    }
+    if(!done){
+      var idx=layout.indexOf(ch);
+      if(idx<0){steps+=cols*4;presses+=2;} /* 不在鍵盤上：示意懲罰 */
+      else{
+        var r=Math.floor(idx/cols)+(usePred?1:0),c=idx%cols;
+        steps+=r+c+2;presses+=2;
+      }
+    }
+    typed+=ch;
+  }
+  return {steps:steps,presses:presses,perChar:text.length?steps/text.length:0,predHits:predHits,chars:text.length};
+}
+
+/* ---------- UI 狀態 ---------- */
+var freq=charFreq();
+var layoutOpt=optimizeLayout(ALL_KEYS,freq,COLS);
+var state={
+  text:"",layout:layoutOpt.slice(),phase:"idle", /* idle|row|col */
+  row:0,col:0,presses:0,steps:0,predHits:0,startedAt:null,elapsed:0,
+  target:CORPUS[0],timer:null,predictions:predict("",6)
+};
+function rows(){
+  var r=[];
+  if(document.getElementById("usePred").checked)r.push(state.predictions.map(function(p){return p.ch;}));
+  for(var i=0;i<state.layout.length;i+=COLS)r.push(state.layout.slice(i,i+COLS));
+  return r;
+}
+function render(){
+  var board=document.getElementById("board");board.innerHTML="";
+  var rs=rows();
+  rs.forEach(function(rowChars,ri){
+    var div=document.createElement("div");
+    div.className="scanrow"+(ri===0&&document.getElementById("usePred").checked?" pred":"");
+    div.style.gridTemplateColumns="repeat("+Math.max(rowChars.length,1)+",1fr)";
+    if(state.phase!=="idle"&&ri===state.row)div.className+=" hl";
+    rowChars.forEach(function(ch,ci){
+      var k=document.createElement("div");k.className="key";k.textContent=ch;
+      if(state.phase==="col"&&ri===state.row&&ci===state.col)k.className+=" hl";
+      k.addEventListener("click",function(){pick(ch,ri===0&&document.getElementById("usePred").checked);});
+      div.appendChild(k);
+    });
+    board.appendChild(div);
+  });
+  document.getElementById("output").textContent=state.text;
+  document.getElementById("target").textContent=state.target;
+  document.getElementById("stChars").textContent=state.text.length;
+  document.getElementById("stPress").textContent=state.presses;
+  document.getElementById("stSteps").textContent=state.steps;
+  document.getElementById("stPerChar").textContent=state.text.length?(state.steps/state.text.length).toFixed(2):"—";
+  document.getElementById("stPredHit").textContent=state.predHits;
+  var mm=document.getElementById("matchMsg");
+  mm.textContent=state.text===state.target&&state.text?"🎉 完成練習句！":(state.target.indexOf(state.text)===0&&state.text?"（與目標一致，繼續）":"");
+  document.getElementById("phaseMsg").textContent=
+    state.phase==="idle"?"尚未開始":state.phase==="row"?"逐列掃描中…按開關選列":"逐格掃描中…按開關選字";
+}
+function pick(ch,isPred){
+  if(ch==="⌫")state.text=state.text.slice(0,-1);
+  else if(ch==="␣")state.text+=" ";
+  else state.text+=ch;
+  if(isPred)state.predHits++;
+  state.predictions=predict(state.text,6);
+  render();renderCosts();
+}
+function tick(){
+  var rs=rows();
+  state.steps++; /* 每前進一格 = 一步等待 */
+  if(state.phase==="row"){state.row=(state.row+1)%rs.length;}
+  else if(state.phase==="col"){
+    state.col++;
+    if(state.col>=rs[state.row].length){state.phase="row";state.col=0;state.row=0;}
+  }
+  if(state.startedAt)document.getElementById("stTime").textContent=Math.round((Date.now()-state.startedAt)/1000)+"s";
+  render();
+}
+function pressSwitch(){
+  if(state.phase==="idle"){startScan();return;}
+  state.presses++;
+  var rs=rows();
+  if(state.phase==="row"){state.phase="col";state.col=0;}
+  else{
+    var ch=rs[state.row][state.col];
+    var isPred=state.row===0&&document.getElementById("usePred").checked;
+    state.phase="row";state.row=0;state.col=0;
+    pick(ch,isPred);return;
+  }
+  render();
+}
+function startScan(){
+  if(state.timer)clearInterval(state.timer);
+  state.phase="row";state.row=0;state.col=0;
+  if(!state.startedAt)state.startedAt=Date.now();
+  var ms=+document.getElementById("speed").value;
+  state.timer=setInterval(tick,ms);
+  document.getElementById("startBtn").textContent="停止掃描";
+  render();
+}
+function stopScan(){
+  if(state.timer)clearInterval(state.timer);state.timer=null;state.phase="idle";
+  document.getElementById("startBtn").textContent="開始掃描";render();
+}
+function renderCosts(){
+  var usePred=document.getElementById("usePred").checked;
+  var expOrig=expectedCost(ALL_KEYS,freq,COLS,usePred);
+  var expOpt=expectedCost(layoutOpt,freq,COLS,usePred);
+  var simOrig=simulateTyping(state.target,ALL_KEYS,COLS,false);
+  var simOpt=simulateTyping(state.target,layoutOpt,COLS,false);
+  var simPred=simulateTyping(state.target,layoutOpt,COLS,true);
+  var maxV=Math.max(expOrig,simOrig.perChar,1);
+  function bar(v,cls){return '<div class="bar '+cls+'"><i style="width:'+Math.min(100,v/maxV*100)+'%"></i></div>';}
+  document.getElementById("costTable").innerHTML=
+   "<table><tr><th>方案</th><th>期望成本／字（字頻加權）</th><th></th><th>模擬打「"+state.target+"」步／字</th><th>預測命中</th></tr>"+
+   "<tr><td>原始佈局、無預測</td><td>"+expOrig.toFixed(2)+"</td><td style='width:28%'>"+bar(expOrig,"")+"</td><td>"+simOrig.perChar.toFixed(2)+"</td><td>—</td></tr>"+
+   "<tr><td>頻率最佳化、無預測</td><td>"+expOpt.toFixed(2)+"</td><td>"+bar(expOpt,"g")+"</td><td>"+simOpt.perChar.toFixed(2)+"</td><td>—</td></tr>"+
+   "<tr><td>最佳化＋bigram 預測</td><td>（依上下文變動）</td><td>"+bar(simPred.perChar,"g")+"</td><td>"+simPred.perChar.toFixed(2)+"</td><td>"+simPred.predHits+"／"+simPred.chars+"</td></tr></table>"+
+   "<p class='hint'>最佳化使期望成本下降 "+(expOrig?((1-expOpt/expOrig)*100).toFixed(1):0)+"%。掃描間隔 "+document.getElementById("speed").value+" ms 時，最佳化＋預測約需 "+(simPred.perChar*document.getElementById("speed").value/1000).toFixed(1)+" 秒／字（教學模型估計）。</p>";
+  var top=ALL_KEYS.slice().sort(function(a,b){return freq[b]-freq[a];}).slice(0,12);
+  document.getElementById("freqTable").innerHTML="<table><tr><th>字</th>"+top.map(function(c){return "<th>"+c+"</th>";}).join("")+
+   "</tr><tr><td>語料頻率</td>"+top.map(function(c){return "<td>"+(freq[c]*100).toFixed(1)+"%</td>";}).join("")+"</tr>"+
+   "<tr><td>最佳化位置成本</td>"+top.map(function(c){var i=layoutOpt.indexOf(c);return "<td>"+(posCost(i,COLS)+2)+"</td>";}).join("")+"</tr></table>";
+}
+document.getElementById("switchBtn").addEventListener("click",pressSwitch);
+document.addEventListener("keydown",function(e){
+  if(e.code==="Space"&&!/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();pressSwitch();}
+});
+document.getElementById("startBtn").addEventListener("click",function(){state.phase==="idle"?startScan():stopScan();});
+document.getElementById("speed").addEventListener("input",function(e){
+  document.getElementById("speedVal").textContent=e.target.value;
+  if(state.phase!=="idle")startScan();renderCosts();
+});
+document.getElementById("layoutSel").addEventListener("change",function(e){
+  state.layout=(e.target.value==="opt"?layoutOpt:ALL_KEYS).slice();state.row=0;state.col=0;render();
+});
+document.getElementById("usePred").addEventListener("change",function(){state.row=0;render();renderCosts();});
+document.getElementById("clearBtn").addEventListener("click",function(){
+  state.text="";state.presses=0;state.steps=0;state.predHits=0;state.startedAt=null;
+  state.predictions=predict("",6);document.getElementById("stTime").textContent="0s";render();
+});
+var targetIdx=0;
+document.getElementById("newTarget").addEventListener("click",function(){
+  targetIdx=(targetIdx+1)%CORPUS.length;state.target=CORPUS[targetIdx];render();renderCosts();
+});
+render();renderCosts();
+
+window.__app={
+  predict:predict,charFreq:charFreq,posCost:posCost,expectedCost:expectedCost,
+  optimizeLayout:optimizeLayout,simulateTyping:simulateTyping,train:train,
+  CORPUS:CORPUS,CHAR_LIST:CHAR_LIST,ALL_KEYS:ALL_KEYS,COLS:COLS,
+  layoutOpt:layoutOpt,state:state,pressSwitch:pressSwitch,pick:pick
+};
+</script>
+</body>
+</html>
